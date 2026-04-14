@@ -1,0 +1,4 @@
+# This file is intentionally left empty.
+# The output and checkpoint PVCs now use storageClassName: standard (Minikube's
+# built-in dynamic provisioner) so no manual PersistentVolume is needed.
+# Files are accessed from the Mac via: ./scripts/08_copy_output.sh

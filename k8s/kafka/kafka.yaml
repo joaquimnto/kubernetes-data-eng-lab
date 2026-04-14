@@ -1,0 +1,179 @@
+# =============================================================================
+# k8s/kafka/kafka.yaml
+#
+# Deploys a single-broker Apache Kafka in KRaft mode (no ZooKeeper).
+# Uses the official Apache Software Foundation Docker image: apache/kafka
+#
+# Resources created:
+#   1. kafka-headless  (Service)  — stable DNS for the pod itself
+#   2. kafka           (Service)  — ClusterIP that producer/consumers connect to
+#   3. kafka           (StatefulSet) — the Kafka broker+controller pod
+#
+# Data storage: emptyDir (in-memory for the lab — data is lost on pod restart,
+# which is fine since the producer will regenerate data on the next run).
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# 1. Headless Service
+#    clusterIP: None means DNS returns the pod IP directly.
+#    Used as the StatefulSet's serviceName so the pod gets a stable DNS:
+#      kafka-0.kafka-headless.lab.svc.cluster.local
+#    Needed for the KRaft controller quorum voters address.
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-headless
+  namespace: lab
+spec:
+  clusterIP: None
+  selector:
+    app: kafka
+  ports:
+    - name: controller
+      port: 9093
+
+---
+
+# ---------------------------------------------------------------------------
+# 2. ClusterIP Service
+#    This is what producers and consumers (PySpark, producer.py) connect to.
+#    DNS: kafka.lab.svc.cluster.local:9092
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  namespace: lab
+spec:
+  selector:
+    app: kafka
+  ports:
+    - name: client
+      port: 9092
+      targetPort: 9092
+
+---
+
+# ---------------------------------------------------------------------------
+# 3. StatefulSet — the Kafka broker
+#
+# KRaft combined mode: the same process acts as both broker and controller.
+# This removes the need for ZooKeeper and keeps the setup to a single pod.
+#
+# Environment variable → server.properties mapping:
+#   KAFKA_NODE_ID                       → node.id
+#   KAFKA_PROCESS_ROLES                 → process.roles
+#   KAFKA_LISTENERS                     → listeners
+#   KAFKA_ADVERTISED_LISTENERS          → advertised.listeners
+#   KAFKA_CONTROLLER_QUORUM_VOTERS      → controller.quorum.voters
+#   KAFKA_CONTROLLER_LISTENER_NAMES     → controller.listener.names
+#   KAFKA_INTER_BROKER_LISTENER_NAME    → inter.broker.listener.name
+#   KAFKA_LISTENER_SECURITY_PROTOCOL_MAP→ listener.security.protocol.map
+#   KAFKA_LOG_DIRS                      → log.dirs
+#   CLUSTER_ID                          → used by startup script to format storage
+# ---------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+  namespace: lab
+spec:
+  serviceName: kafka-headless   # links this StatefulSet to the headless Service
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kafka
+  template:
+    metadata:
+      labels:
+        app: kafka
+    spec:
+      containers:
+        - name: kafka
+          image: apache/kafka:3.8.0
+          ports:
+            - containerPort: 9092  # client traffic (producer/consumer)
+            - containerPort: 9093  # KRaft controller traffic (internal)
+          env:
+            # This broker's unique ID in the cluster
+            - name: KAFKA_NODE_ID
+              value: "1"
+
+            # Combined mode: acts as both data broker and metadata controller
+            - name: KAFKA_PROCESS_ROLES
+              value: "broker,controller"
+
+            # Listen on two ports: 9092 for clients, 9093 for KRaft controller
+            - name: KAFKA_LISTENERS
+              value: "PLAINTEXT://:9092,CONTROLLER://:9093"
+
+            # Address that external clients use to reach this broker.
+            # "kafka" resolves via the ClusterIP Service above.
+            - name: KAFKA_ADVERTISED_LISTENERS
+              value: "PLAINTEXT://kafka.lab.svc.cluster.local:9092"
+
+            # Map listener names to security protocols (no TLS in this lab)
+            - name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP
+              value: "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT"
+
+            # Which listener the controller uses for internal communication
+            - name: KAFKA_CONTROLLER_LISTENER_NAMES
+              value: "CONTROLLER"
+
+            # Which listener brokers use to talk to each other
+            - name: KAFKA_INTER_BROKER_LISTENER_NAME
+              value: "PLAINTEXT"
+
+            # KRaft quorum: 1 voter, node id 1, at localhost:9093.
+            # Since there is only one node, it talks to itself.
+            - name: KAFKA_CONTROLLER_QUORUM_VOTERS
+              value: "1@localhost:9093"
+
+            # Replicated internal topics — must be 1 for a single-broker cluster
+            - name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR
+              value: "1"
+            - name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR
+              value: "1"
+            - name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR
+              value: "1"
+
+            # Auto-create topics when the producer first connects.
+            # The script also creates sensor-readings explicitly, but this
+            # acts as a safety net.
+            - name: KAFKA_AUTO_CREATE_TOPICS_ENABLE
+              value: "true"
+
+            # Where Kafka stores its log segments (the actual message data)
+            - name: KAFKA_LOG_DIRS
+              value: "/var/lib/kafka/data"
+
+            # Fixed cluster ID for KRaft storage formatting.
+            # This is a base64url-encoded UUID — any valid value works for a lab.
+            - name: CLUSTER_ID
+              value: "MkU3OEVBNTcwNTJENDVFMg"
+
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+
+          # Kafka data lives in emptyDir (ephemeral).
+          # If the pod is deleted, data is lost — acceptable for a lab.
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/kafka/data
+
+          # Kafka is ready when port 9092 is open
+          readinessProbe:
+            tcpSocket:
+              port: 9092
+            initialDelaySeconds: 20
+            periodSeconds: 10
+
+      volumes:
+        - name: data
+          emptyDir: {}

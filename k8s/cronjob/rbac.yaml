@@ -1,0 +1,43 @@
+# =============================================================================
+# RBAC for the spark-trigger ServiceAccount used by the CronJob.
+#
+# The CronJob pod runs `kubectl apply / delete` on SparkApplication resources.
+# It needs permission to manage sparkapplications in the lab namespace.
+# =============================================================================
+
+# 1. ServiceAccount — identity used by the CronJob pods
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spark-trigger
+  namespace: lab
+
+---
+
+# 2. Role — permission to manage SparkApplication CRDs
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: spark-trigger-role
+  namespace: lab
+rules:
+  - apiGroups: ["sparkoperator.k8s.io"]
+    resources: ["sparkapplications"]
+    verbs: [get, list, create, delete, patch]
+
+---
+
+# 3. RoleBinding — links the Role to the ServiceAccount
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: spark-trigger-binding
+  namespace: lab
+subjects:
+  - kind: ServiceAccount
+    name: spark-trigger
+    namespace: lab
+roleRef:
+  kind: Role
+  apiGroup: rbac.authorization.k8s.io
+  name: spark-trigger-role

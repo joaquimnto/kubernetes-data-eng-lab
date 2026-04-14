@@ -1,0 +1,6 @@
+# Namespace that contains every resource in this lab.
+# All Helm releases, pods, PVCs and RBAC objects will live here.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lab

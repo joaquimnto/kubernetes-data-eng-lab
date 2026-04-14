@@ -1,0 +1,32 @@
+# PVC for Spark CSV output.
+# Uses standard StorageClass (Minikube hostpath provisioner) — supports chmod.
+# Access files from Mac with: ./scripts/08_copy_output.sh
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: output-pvc
+  namespace: lab
+spec:
+  storageClassName: standard
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+
+---
+
+# PVC for Spark streaming checkpoints.
+# Also uses standard StorageClass — checkpoint writes require chmod support.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: checkpoint-pvc
+  namespace: lab
+spec:
+  storageClassName: standard
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi

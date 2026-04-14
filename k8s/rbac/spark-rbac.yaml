@@ -1,0 +1,48 @@
+# RBAC for the Spark driver pod.
+#
+# When Spark runs on Kubernetes, the *driver* pod uses the Kubernetes API
+# to create and manage *executor* pods. Without these permissions, the driver
+# would get "Forbidden" errors and no executors would start.
+#
+# Resources granted:
+#   - pods           → create executor pods, watch their status, delete them
+#   - services       → create a headless service for driver ↔ executor communication
+#   - configmaps     → store Spark configuration
+#   - persistentvolumeclaims → mount the output PVC inside executor pods
+
+# 1. ServiceAccount — the identity used by Spark driver/executor pods
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spark
+  namespace: lab
+
+---
+
+# 2. Role — what the spark service account is allowed to do
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: spark-role
+  namespace: lab
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, configmaps, persistentvolumeclaims]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+
+---
+
+# 3. RoleBinding — links the Role to the ServiceAccount
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: spark-role-binding
+  namespace: lab
+subjects:
+  - kind: ServiceAccount
+    name: spark
+    namespace: lab
+roleRef:
+  kind: Role
+  apiGroup: rbac.authorization.k8s.io
+  name: spark-role

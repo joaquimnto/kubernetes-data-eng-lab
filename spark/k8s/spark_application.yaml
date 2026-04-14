@@ -1,0 +1,114 @@
+# =============================================================================
+# SparkApplication — Kubeflow Spark Operator CRD
+#
+# When Airflow submits this manifest (via SparkKubernetesOperator), the
+# Spark Operator reads it and orchestrates the following sequence:
+#
+#   1. Creates the driver pod
+#   2. The driver pod runs spark_consumer.py
+#   3. The driver creates executor pods via the Kubernetes API
+#   4. Executors read Kafka and write CSV files
+#   5. When done, the driver exits and all pods are cleaned up
+#
+# To run manually (without Airflow):
+#   kubectl apply -f spark/k8s/spark_application.yaml -n lab
+#   kubectl get sparkapplication -n lab
+#   kubectl logs <driver-pod-name> -n lab
+# =============================================================================
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: sensor-stream-to-csv
+  namespace: lab
+spec:
+  # -------------------------------------------------------------------------
+  # Job type and runtime
+  # -------------------------------------------------------------------------
+  type: Python
+  pythonVersion: "3"
+  mode: cluster              # driver runs as a pod inside the cluster
+
+  # -------------------------------------------------------------------------
+  # Image — built by 05_build_and_load_images.sh
+  # imagePullPolicy: Never → use the local Minikube image, never pull
+  # -------------------------------------------------------------------------
+  image: "lab/spark-consumer:latest"
+  imagePullPolicy: Never
+
+  # Path to the Python script INSIDE the container
+  mainApplicationFile: "local:///opt/spark/work-dir/spark_consumer.py"
+
+  sparkVersion: "3.5.0"
+
+  # -------------------------------------------------------------------------
+  # Environment variables passed to the driver and executor pods
+  # -------------------------------------------------------------------------
+  sparkConf:
+    "spark.sql.shuffle.partitions": "4"
+
+  # -------------------------------------------------------------------------
+  # Driver pod configuration
+  # -------------------------------------------------------------------------
+  driver:
+    serviceAccount: spark       # RBAC service account defined in spark-rbac.yaml
+    cores: 1
+    memory: "512m"
+    env:
+      - name: KAFKA_BOOTSTRAP_SERVERS
+        value: "kafka.lab.svc.cluster.local:9092"
+      - name: KAFKA_TOPIC
+        value: "sensor-readings"
+      - name: OUTPUT_PATH
+        value: "/output/csv"
+      - name: CHECKPOINT_PATH
+        value: "/checkpoints"
+    volumeMounts:
+      - name: output-volume
+        mountPath: /output
+      - name: checkpoint-volume
+        mountPath: /checkpoints
+
+  # -------------------------------------------------------------------------
+  # Executor pods configuration
+  # 2 executors × 1 core × 512MB = modest resource usage, good for a lab
+  # -------------------------------------------------------------------------
+  executor:
+    instances: 2
+    cores: 1
+    memory: "512m"
+    env:
+      - name: KAFKA_BOOTSTRAP_SERVERS
+        value: "kafka.lab.svc.cluster.local:9092"
+      - name: KAFKA_TOPIC
+        value: "sensor-readings"
+      - name: OUTPUT_PATH
+        value: "/output/csv"
+      - name: CHECKPOINT_PATH
+        value: "/checkpoints"
+    volumeMounts:
+      - name: output-volume
+        mountPath: /output
+      - name: checkpoint-volume
+        mountPath: /checkpoints
+
+  # -------------------------------------------------------------------------
+  # Shared volume definitions
+  # -------------------------------------------------------------------------
+  volumes:
+    - name: output-volume
+      persistentVolumeClaim:
+        claimName: output-pvc
+    - name: checkpoint-volume
+      persistentVolumeClaim:
+        claimName: checkpoint-pvc
+
+  # -------------------------------------------------------------------------
+  # Restart policy
+  # OnFailure: if the driver crashes, restart it up to 3 times
+  # -------------------------------------------------------------------------
+  restartPolicy:
+    type: OnFailure
+    onFailureRetries: 3
+    onFailureRetryInterval: 10
+    onSubmissionFailureRetries: 3
+    onSubmissionFailureRetryInterval: 20

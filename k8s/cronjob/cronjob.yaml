@@ -1,0 +1,48 @@
+# =============================================================================
+# CronJob — submits a SparkApplication every 5 minutes.
+#
+# Replaces Airflow as the scheduler. Every 5 minutes a kubectl pod:
+#   1. Deletes the previous SparkApplication (if still present)
+#   2. Applies the SparkApplication manifest from the mounted ConfigMap
+#
+# The Spark Operator then picks up the resource and runs the job.
+#
+# concurrencyPolicy: Forbid — if the previous job is still running (e.g. Spark
+# took longer than 5 min), the new run is skipped rather than overlapping.
+# =============================================================================
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: spark-trigger
+  namespace: lab
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: spark-trigger
+          restartPolicy: Never
+          containers:
+            - name: kubectl
+              image: bitnami/kubectl:latest
+              imagePullPolicy: IfNotPresent
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -e
+                  echo "==> Deleting previous SparkApplication (if any)..."
+                  kubectl delete sparkapplication sensor-stream-to-csv -n lab --ignore-not-found
+                  echo "==> Submitting new SparkApplication..."
+                  kubectl apply -f /config/spark_application.yaml
+                  echo "==> Done. Spark Operator will now run the job."
+              volumeMounts:
+                - name: spark-app-config
+                  mountPath: /config
+          volumes:
+            - name: spark-app-config
+              configMap:
+                name: spark-application-yaml

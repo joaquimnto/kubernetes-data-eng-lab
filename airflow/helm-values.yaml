@@ -1,0 +1,105 @@
+# =============================================================================
+# airflow/helm-values.yaml
+#
+# Helm values for the official Apache Airflow chart (apache-airflow/airflow).
+# Only the settings that differ from the chart defaults are listed here.
+# For all options: https://artifacthub.io/packages/helm/apache-airflow/airflow
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Executor
+# LocalExecutor runs tasks as subprocesses inside the scheduler pod.
+# Much simpler than KubernetesExecutor (no per-task pod overhead).
+# ---------------------------------------------------------------------------
+executor: LocalExecutor
+
+# ---------------------------------------------------------------------------
+# Custom Docker image
+# Built by 05_build_and_load_images.sh into Minikube's Docker daemon.
+# ---------------------------------------------------------------------------
+images:
+  airflow:
+    repository: lab/airflow
+    tag: latest
+    pullPolicy: Never           # use the local Minikube image, never pull
+
+# ---------------------------------------------------------------------------
+# Built-in Bitnami PostgreSQL sub-chart.
+# Simplest approach for the lab — no external Deployment needed.
+# ---------------------------------------------------------------------------
+postgresql:
+  enabled: true
+  auth:
+    username: airflow
+    password: airflow
+    database: airflow
+
+# ---------------------------------------------------------------------------
+# Fernet key — used to encrypt connection passwords stored in the DB.
+# Any fixed base64-encoded 32-byte key is fine for a local lab.
+# ---------------------------------------------------------------------------
+fernetKey: "vFnHJxKj16sMbBCcJCjNlv6b0VTDV-YCG3fY8fJrjGs="
+webserverSecretKey: "this-is-a-lab-secret-key-change-in-production"
+
+# ---------------------------------------------------------------------------
+# Default admin user — login with admin / admin
+# ---------------------------------------------------------------------------
+users:
+  - username: admin
+    password: admin
+    role: Admin
+    email: admin@lab.local
+    firstName: Lab
+    lastName: Admin
+
+# ---------------------------------------------------------------------------
+# Scheduler resources
+# ---------------------------------------------------------------------------
+scheduler:
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+
+# ---------------------------------------------------------------------------
+# Webserver — exposed via NodePort so you can open the UI in a browser.
+# After install, get the URL with:
+#   minikube service airflow-webserver -n lab --url --profile=lab
+# ---------------------------------------------------------------------------
+webserver:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  service:
+    type: NodePort
+
+# ---------------------------------------------------------------------------
+# Disable components we don't need in this lab
+# ---------------------------------------------------------------------------
+triggerer:
+  enabled: false
+
+redis:
+  enabled: false               # not needed with LocalExecutor
+
+flower:
+  enabled: false               # Celery flower UI — not needed
+
+statsd:
+  enabled: false               # metrics sidecar — not needed
+
+# ---------------------------------------------------------------------------
+# Environment variables for the Airflow pods
+# ---------------------------------------------------------------------------
+env:
+  - name: AIRFLOW__CORE__LOAD_EXAMPLES
+    value: "False"             # hide the built-in example DAGs
+  - name: AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL
+    value: "30"                # scan for new DAGs every 30 seconds

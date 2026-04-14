@@ -1,0 +1,92 @@
+# =============================================================================
+# k8s/postgres/postgres.yaml
+#
+# A minimal PostgreSQL 16 deployment for Airflow's metadata database.
+# Uses the official postgres:16 image instead of Bitnami's image.
+#
+# Resources:
+#   1. postgres  Secret      — credentials (base64-encoded)
+#   2. postgres  Service     — ClusterIP so Airflow can reach it
+#   3. postgres  Deployment  — single pod running PostgreSQL
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# 1. Secret — database credentials
+#    base64("airflow") = YWlyZmxvdw==
+#    base64("airflow") = YWlyZmxvdw==
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-secret
+  namespace: lab
+type: Opaque
+data:
+  POSTGRES_USER: YWlyZmxvdw==       # airflow
+  POSTGRES_PASSWORD: YWlyZmxvdw==   # airflow
+  POSTGRES_DB: YWlyZmxvdw==         # airflow
+
+---
+
+# ---------------------------------------------------------------------------
+# 2. Service — DNS: postgres.lab.svc.cluster.local:5432
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: lab
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+
+---
+
+# ---------------------------------------------------------------------------
+# 3. Deployment — single PostgreSQL pod
+#    emptyDir storage is fine for the lab (Airflow metadata, not sensor data).
+# ---------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: lab
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          envFrom:
+            - secretRef:
+                name: postgres-secret
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, airflow]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: data
+          emptyDir: {}
